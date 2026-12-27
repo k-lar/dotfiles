@@ -31,4 +31,14 @@
     <directories />
     <audio-files />
   </action>
+  <action>
+    <icon>audio-x-generic</icon>
+    <name>Convert to FLAC</name>
+    <unique-id>1798243378427257-4</unique-id>
+    <command>foot -- /home/klar/.dotfiles/bin/convert-to-flac %F</command>
+    <description>Convert audio in selected files, folders and subfolders to FLAC. Permanently delete each original after verification.</description>
+    <patterns>*</patterns>
+    <directories/>
+    <audio-files/>
+  </action>
 </actions>

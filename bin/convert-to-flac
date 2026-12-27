@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -u
+export PATH="$PATH:$HOME/.local/lib/convert-to-flac"
+converted=0 removed=0 skipped=0 failed=0
+tmp=
+cleanup() { if [[ -n $tmp ]]; then rm -f -- "$tmp"; fi; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+convert_track() {
+    local src=$1 dest original
+    [[ $src == /* ]] || src="$PWD/$src"
+    dest="$src.flac"
+    if [[ ${src##*/} == *.* ]]; then dest="${src%.*}.flac"; fi
+    if [[ ${src,,} == *.flac || -e $dest || -L $dest ]]; then
+        printf 'Skipping %s\n' "$src"
+        ((skipped+=1))
+        return
+    fi
+    printf 'Converting %s\n' "$src"
+    original=$(stat -c '%d:%i:%s:%y:%z' -- "$src") || { ((failed+=1)); return; }
+    tmp=$(mktemp -- "${src%/*}/.convert-XXXXXXXX.flac") || { ((failed+=1)); return; }
+    if ffmpeg -nostdin -hide_banner -loglevel error -xerror -abort_on empty_output -y -i "$src" \
+        -map 0:a:0 -map '0:v:disp:attached_pic?' -map_metadata 0:s:a:0 -map_metadata 0 \
+        -c:a flac -c:v copy -disposition:v attached_pic "$tmp" &&
+        flac -t -s -- "$tmp" &&
+        chmod --reference="$src" "$tmp" && ln -T -- "$tmp" "$dest"; then
+        ((converted+=1))
+        if [[ "$dest" -ef "$tmp" && $(stat -c '%d:%i:%s:%y:%z' -- "$src") == "$original" ]] &&
+            rm -- "$src"; then
+            ((removed+=1))
+        else
+            printf 'FLAC created, but source changed or could not be removed: %s\n' "$src" >&2
+        fi
+    else
+        printf 'Failed: %s\n' "$src" >&2
+        ((failed+=1))
+    fi
+    cleanup
+    tmp=
+}
+
+if ! command -v ffmpeg >/dev/null; then
+    echo 'FFmpeg is missing. Rebuild your Home Manager configuration.'
+    failed=1
+else
+    for item in "$@"; do
+        if [[ -d $item ]]; then
+            while IFS= read -r -d '' file; do
+                [[ -f $file && ! -L $file ]] || continue
+                case ${file,,} in
+                    *.mp3|*.wav|*.wave|*.aif|*.aiff|*.aifc|*.alac|*.m4a|*.aac|*.ogg|*.oga|*.opus|*.wma|*.ape|*.wv|*.mka|*.mpc|*.ac3|*.dts|*.tta) convert_track "$file" ;;
+                esac
+            done < <(find -P "$item" -type f -print0)
+            wait "$!" || ((failed+=1))
+        elif [[ -f $item ]]; then
+            convert_track "$item"
+        fi
+    done
+fi
+printf '\nConverted %d, skipped %d, failed %d. Sources removed: %d.\n' "$converted" "$skipped" "$failed" "$removed"
+if [[ -t 0 ]]; then read -r -p 'Press Enter to close.' || true; fi
+exit "$((failed > 0 || converted != removed))"
